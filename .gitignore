@@ -7,3 +7,4 @@ dist/
 *.pseudonym-salt
 .safe-repo-export.*.lock
 .safe-repo-export-install.*/
+.DS_Store
