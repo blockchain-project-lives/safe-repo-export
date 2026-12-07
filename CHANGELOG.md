@@ -5,6 +5,19 @@
 Versions and dates follow repository tags and commits. A tag records source history, not confirmation of a successful PyPI upload.
 版本与日期以仓库 tag、提交为准；存在 tag 不代表 PyPI 上传已成功。后续每次发布前将未发布条目归入对应版本。
 
+## 0.1.5 — 2026-12-07
+
+- Preserve Java class names in MyBatis Generator type attributes and boolean select switches. / 保留 MyBatis Generator 的 Java 类型名和查询布尔开关。
+- Preserve the exact Java kind label `KIND_PRIVATEKEY = "privatekey"`. / 保留该私钥类型标签。
+- Group local development and Blockchain hosts, add `cloudfoundry.standalone.app` and `wax.greymass.com`, and preserve allowlisted local endpoints with ports. / 分组本机和区块链主机，新增两个白名单域名，并保留带端口的本机地址。
+
+- Preserve MyBatis XML under `src/main/resources/mybatis/` by default, exempting it from redaction and both scans. / 默认保留该目录中的 MyBatis XML 原文，跳过脱敏和两类扫描。
+
+- Treat JDBC passwords and usernames as credentials rather than endpoints. / JDBC 密码和用户名按凭据处理，修复脱敏后被残留扫描拦截的问题。
+
+- Preserve known private-key encoding metadata in source maps. Private-key fields and unknown values remain subject to redaction.
+  保留源码 Map 中已知的私钥编码元数据，私钥字段和未知值仍按规则脱敏。
+
 ## 0.1.4 — 2026-10-29
 
 - Fix the built-in scan falsely flagging Java PEM `String.format` assembly with a `%s` body and variable argument; retain detection/redaction of embedded or incomplete private-key material.

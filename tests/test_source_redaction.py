@@ -24,6 +24,20 @@ class TestSourceRedaction(unittest.TestCase):
                 self.assertNotIn("sensitive-value", result)
                 self.assertIn("REDACTED_SECRET", result)
 
+    def test_private_key_encoding_metadata(self):
+        from safe_repo_export.engine import Pseudonymizer, redact_source_text
+
+        pseudo = Pseudonymizer(b"test", set())
+        for key, value in [("privatekey.format", item) for item in ("base32", "base58", "hex", "sec2")] + [
+            ("privatekey.base58.check", "blake1s:4"),
+        ]:
+            source = f'attrs.put("{key}", "{value}");'
+            self.assertEqual(redact_source_text(source, pseudo), source)
+        for key in ("privatekey", "privatekey.format", "privatekey.base58.check"):
+            source = f'attrs.put("{key}", "fixture-key-material");'
+            self.assertEqual(redact_source_text(source, pseudo),
+                             f'attrs.put("{key}", "REDACTED_SECRET");')
+
     def test_regression(self):
         import importlib.util,tempfile,re,ast,json
         from pathlib import Path

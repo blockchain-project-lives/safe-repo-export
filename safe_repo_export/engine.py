@@ -167,6 +167,17 @@ def redact_source_text(text: str, pseudonymizer: "Pseudonymizer") -> str:
             key = put_value.group(1)
         elif keyed_value:
             key = keyed_value.group(1)
+        # Preserve recognized encoding descriptors in source map entries.
+        metadata = {
+            "privatekey.format": {"base32", "base58", "hex", "sec2"},
+            "private_key.format": {"base32", "base58", "hex", "sec2"},
+            "privatekey.base58.check": {"blake1s:4"},
+        }
+        if put_value and key == put_value.group(1) and value in metadata.get(normalize_key(key), ()):
+            return token
+        # This exact kind label describes a key type, not its material.
+        if assignment and key == "KIND_PRIVATEKEY" and value == "privatekey":
+            return token
         if key and is_source_credential_key(key) and value.strip():
             # Preserve environment references, placeholders and dynamic templates.
             if not re.match(r"^(?:REDACTED_|\$\{|<[^>]+>$)", value):
@@ -355,7 +366,7 @@ def replacement_for_key(key: str, original: Any, pseudonymizer: Pseudonymizer) -
     if isinstance(original, dict):
         return {nested_key: replacement_for_key(key, value, pseudonymizer) for nested_key, value in original.items()}
     value = str(original)
-    if re.search(r"url|uri|endpoint|host|jdbc", normalized):
+    if re.search(r"url|uri|endpoint|host", normalized):
         candidate = value.strip()
         if len(candidate) >= 2 and candidate[0] == candidate[-1] and candidate[0] in {"\"", "'"}:
             candidate = candidate[1:-1]
@@ -364,9 +375,17 @@ def replacement_for_key(key: str, original: Any, pseudonymizer: Pseudonymizer) -
         credential_field = SOURCE_CREDENTIAL_RE.search(normalized) or re.search(
             r"(?:^|[._-])(?:token|webhook|authorization|bearer)(?:$|[._-])", normalized
         )
-        if not credential_field and pseudonymizer.is_public_url(candidate):
+        if credential_field:
+            return "REDACTED_SECRET"
+        if pseudonymizer.is_public_url(candidate):
             return candidate
-        if not credential_field and re.search(r"(?:^|[._-])(?:host|hostname)$", normalized):
+        local_endpoint = re.fullmatch(
+            r"(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):([0-9]{1,5})", candidate, re.I,
+        )
+        if local_endpoint and int(local_endpoint[2]) <= 65535:
+            if pseudonymizer.host_is_public(local_endpoint[1].strip("[]")):
+                return candidate
+        if re.search(r"(?:^|[._-])(?:host|hostname)$", normalized):
             if pseudonymizer.host_is_public(candidate):
                 return candidate
         return "https://service.example.invalid/REDACTED"
@@ -508,7 +527,7 @@ def strip_sql_dml(text: str) -> tuple[str, int]:
     return "".join(output), removed
 
 
-def redact_generic_text(text: str, key_patterns: list[re.Pattern[str]], pseudonymizer: Pseudonymizer) -> str:
+def redact_generic_text(text: str, key_patterns: list[re.Pattern[str]], pseudonymizer: Pseudonymizer, *, mybatis_generator: bool = False) -> str:
     if PRIVATE_KEY_BLOCK_RE.search(text):
         text, count = PRIVATE_KEY_BLOCK_RE.subn("REDACTED_PRIVATE_KEY_BLOCK", text)
         pseudonymizer.counts["private_key_block"] += count
@@ -523,6 +542,10 @@ def redact_generic_text(text: str, key_patterns: list[re.Pattern[str]], pseudony
 
     def assignment_sub(match: re.Match[str]) -> str:
         key = match.group("key")
+        if (mybatis_generator
+                and key in {"enableSelectByPrimaryKey", "enableSelectByExample"}
+                and match["value"] in {"true", "false"}):
+            return match.group(0)
         if not is_sensitive_key(key, key_patterns):
             return match.group(0)
         replacement = replacement_for_key(key, match.group("value"), pseudonymizer)
@@ -580,10 +603,15 @@ def redact_generic_text(text: str, key_patterns: list[re.Pattern[str]], pseudony
                 lambda match: f"{match.group('quote')}{pseudonymizer.identifier(match.group('value'))}{match.group('quote')}",
                 line,
             )
-        line = DOMAIN_LITERAL_RE.sub(
-            lambda match: f"{match.group('quote')}{pseudonymizer.domain(match.group('value'))}{match.group('quote')}",
-            line,
-        )
+        def domain_sub(match: re.Match[str]) -> str:
+            value = match["value"]
+            if (mybatis_generator
+                    and re.search(r"<[^<>]*\stype\s*=\s*$", line[:match.start()])
+                    and re.fullmatch(r"(?:[A-Za-z_$][\w$]*\.)+[A-Z][\w$]*", value)):
+                return match.group(0)
+            return f"{match['quote']}{pseudonymizer.domain(value)}{match['quote']}"
+
+        line = DOMAIN_LITERAL_RE.sub(domain_sub, line)
         lines.append(line)
     return "".join(lines)
 
@@ -683,7 +711,8 @@ def redact_file(path: Path, key_patterns: list[re.Pattern[str]], pseudonymizer: 
         text = replace_config_lines(text, key_patterns, pseudonymizer, yaml=path.suffix.lower() in {".yml", ".yaml"})
 
     if path.name != "pom.xml":
-        text = redact_generic_text(text, key_patterns, pseudonymizer)
+        text = redact_generic_text(text, key_patterns, pseudonymizer,
+                                   mybatis_generator=path.name == "generatorConfig.xml")
     for placeholder, element in protected_group_ids.items():
         text = text.replace(placeholder, element)
     if text != original:

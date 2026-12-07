@@ -2,6 +2,28 @@ import unittest
 
 
 class TestPublicHosts(unittest.TestCase):
+    def test_jdbc_credentials_are_not_replaced_with_urls(self):
+        import re
+        import tempfile
+        from collections import Counter
+        from pathlib import Path
+        from safe_repo_export.engine import Pseudonymizer, read_list, redact_file, scan_residuals
+
+        policy = Path(__file__).resolve().parents[1] / "safe_repo_export/policies/safe-repo-export-redact-keys.list"
+        patterns = [re.compile(rule, re.I) for rule in read_list(policy)]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "jdbc.properties"
+            path.write_text('#jdbc.password=fixture-old\njdbc.password=fixture-new\n'
+                            'jdbc.username=fixture-user\njdbc.url=jdbc:mysql://private.internal/db\n')
+            redact_file(path, patterns, Pseudonymizer(b"test", set()), Counter())
+            result = path.read_text()
+            self.assertIn('#jdbc.password="REDACTED_SECRET"', result)
+            self.assertIn('jdbc.password="REDACTED_SECRET"', result.splitlines())
+            self.assertIn('jdbc.username="REDACTED_USERNAME"', result)
+            self.assertNotIn("private.internal", result)
+            self.assertEqual(scan_residuals(root), [])
+
     def test_regression(self):
         """Public host exceptions must apply before URL key redaction."""
         import importlib.util

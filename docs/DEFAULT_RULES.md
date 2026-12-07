@@ -27,7 +27,7 @@ The linked files are the source of truth.
 | [exclude](../safe_repo_export/policies/safe-repo-export-exclude.list) | 移除依赖、产物、本地状态、密钥文件等 / Remove dependencies, outputs, local state and key files | `--exclude-list` |
 | [redact-keys](../safe_repo_export/policies/safe-repo-export-redact-keys.list) | 配置敏感键正则 / Configuration sensitive-key regexes | `--redact-keys` |
 | [public-hosts](../safe_repo_export/policies/safe-repo-export-public-hosts.list) | 公共主机白名单 / Public-host allowlist | `--public-hosts` |
-| [sanitize-skip](../safe_repo_export/policies/safe-repo-export-sanitize-skip.list) | 默认无生效项 / Empty by default | `--skip-list` |
+| [sanitize-skip](../safe_repo_export/policies/safe-repo-export-sanitize-skip.list) | MyBatis XML：`src/main/resources/mybatis/**/*.xml` | `--skip-list` |
 | [gitleaks-ignore](../safe_repo_export/policies/safe-repo-export-gitleaks-ignore.list) | 默认无生效项 / Empty by default | `--gitleaks-ignore` |
 
 ### include / exclude
@@ -84,8 +84,8 @@ Allowlisting is not a scan exemption. Configuration/POM URLs with userinfo/query
 | gitleaks-ignore | `regex:assertEquals\(.*\);` | Python 正则匹配整行；不是子串搜索 / Python regex full-line match |
 | gitleaks-ignore | `path:tests/fixtures/**` | 仅忽略匹配路径的 Gitleaks 发现 / Gitleaks-only path ignore |
 
-两份文件默认只有注释，无默认豁免。多行 Gitleaks 发现需覆盖的每一行都匹配。直接运行 Gitleaks 不读取本工具 list。
-Both are empty by default. Every covered line must match for multiline Gitleaks findings. Direct Gitleaks commands do not read these policies.
+默认跳过上述 MyBatis XML。Gitleaks 专用忽略列表默认无生效项。多行 Gitleaks 发现需覆盖的每一行都匹配。直接运行 Gitleaks 不读取本工具 list。
+The skip list defaults to the MyBatis XML pattern above. The Gitleaks-only ignore list is empty by default. Every covered line must match for multiline Gitleaks findings. Direct Gitleaks commands do not read these policies.
 
 ## 3. 源码 vs 配置：哪些保留？ / Source vs configuration
 
