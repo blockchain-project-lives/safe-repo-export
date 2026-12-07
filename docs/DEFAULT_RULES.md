@@ -174,6 +174,21 @@ regex:"%s\\n"\s*\+
 regex:"-{5}END PRIVATE KEY-{5}",\s*privatekeyBase64\);
 ```
 
+### MyBatis Generator / Logback
+
+- `generatorConfig.xml` 保留 Java 类型名、查询/删除/更新布尔开关，以及 `connectionURL`、`userId`、`password` 中的纯属性引用。也保留 `file:///${mybatis.generator.jdbc}/jdbc.properties` 这种本地属性文件引用。直接写入的连接地址和凭据仍会脱敏。
+- `logback.xml`、`logback-spring.xml` 和 `logback-test.xml` 保留 `class` 属性中的 Java 全限定类名。其他字段继续按常规规则处理。
+
+MyBatis Generator keeps Java type names, boolean generation switches, JDBC property references, and local properties-file references. Hardcoded endpoints and credentials remain subject to redaction. Logback keeps qualified Java names in `class` attributes.
+
+### 本机文档示例 / Local documentation examples
+
+HTTP(S) 白名单按主机匹配，允许端口。带查询参数的 URL 仍会脱敏，即使主机是 `127.0.0.1`。可在文档示例中用 `curl --url-query` 单独传递查询参数。 / Allowlisted HTTP(S) hosts can use ports. URLs with query strings are still redacted. In documentation, pass the query separately with `curl --url-query`.
+
+```sh
+curl -X POST "http://127.0.0.1:8080/admin/proxy/1/active" --url-query 'active=false'
+```
+
 ## 5. 其他内置规则与扫描 / Other built-in rules and scanning
 
 - 私钥块、JWT、AWS access key、GitHub/Slack/Telegram token 等可识别格式有独立规则，不能只靠删除 `redact-keys` 某一行来关闭。

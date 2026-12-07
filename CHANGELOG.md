@@ -5,6 +5,14 @@
 Versions and dates follow repository tags and commits. A tag records source history, not confirmation of a successful PyPI upload.
 版本与日期以仓库 tag、提交为准；存在 tag 不代表 PyPI 上传已成功。后续每次发布前将未发布条目归入对应版本。
 
+## 0.1.6 — 2026-12-07
+
+- Preserve MyBatis Generator credential property references and select/delete/update switches across multiline attributes. / 保留 MyBatis Generator 的凭据属性引用及跨行的查询、删除、更新开关。
+
+- Preserve multiline MyBatis Generator type attributes and JDBC URL property references, including local properties file references. / 保留换行书写的 MyBatis Generator 类型属性和 JDBC URL 属性引用，包括本地 properties 文件引用。
+
+- Preserve Java class names in Logback XML class attributes. / 保留 Logback XML 的 Java 类名。
+
 ## 0.1.5 — 2026-12-07
 
 - Preserve Java class names in MyBatis Generator type attributes and boolean select switches. / 保留 MyBatis Generator 的 Java 类型名和查询布尔开关。

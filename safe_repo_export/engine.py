@@ -424,7 +424,18 @@ def redact_json(value: Any, key_patterns: list[re.Pattern[str]], pseudonymizer: 
     return value, False
 
 
-def replace_config_lines(text: str, key_patterns: list[re.Pattern[str]], pseudonymizer: Pseudonymizer, *, yaml: bool = False) -> str:
+def is_generator_metadata(key: str, value: str) -> bool:
+    property_ref = r"\$\{[A-Za-z0-9_.-]+\}"
+    if re.fullmatch(r"enable(?:Select|Delete|Update)By(?:PrimaryKey|Example)", key):
+        return value in {"true", "false"}
+    if key in {"connectionURL", "userId", "password"}:
+        return re.fullmatch(property_ref, value) is not None
+    if key == "url":
+        return re.fullmatch(r"file:///" + property_ref + r"/[A-Za-z0-9_-]+\.properties", value) is not None
+    return False
+
+
+def replace_config_lines(text: str, key_patterns: list[re.Pattern[str]], pseudonymizer: Pseudonymizer, *, yaml: bool = False, mybatis_generator: bool = False) -> str:
     output: list[str] = []
     config_re = re.compile(r"^(?P<indent>[ \t]*(?:#[ \t]*)?)(?P<key>[A-Za-z0-9_.-]{1,160})(?P<sep>[ \t]*[:=][ \t]*)(?P<value>.*)$")
     xml_re = re.compile(r"<(?P<key>[A-Za-z0-9_.:-]+)>(?P<value>.*?)</(?P=key)>", re.I)
@@ -434,6 +445,12 @@ def replace_config_lines(text: str, key_patterns: list[re.Pattern[str]], pseudon
         match = config_re.match(body)
         if match and is_sensitive_key(match.group("key"), key_patterns):
             value = match.group("value")
+            if mybatis_generator:
+                attribute = re.match(r"""(["'])(.*?)\1(?=\s|/?>|$)""", value.lstrip())
+                # The XML attribute pass handles each quoted value separately.
+                if attribute:
+                    output.append(line)
+                    continue
             suffix = ""
             if yaml:
                 # Keep inline comments outside the scalar, respecting quoted '#'.
@@ -527,7 +544,7 @@ def strip_sql_dml(text: str) -> tuple[str, int]:
     return "".join(output), removed
 
 
-def redact_generic_text(text: str, key_patterns: list[re.Pattern[str]], pseudonymizer: Pseudonymizer, *, mybatis_generator: bool = False) -> str:
+def redact_generic_text(text: str, key_patterns: list[re.Pattern[str]], pseudonymizer: Pseudonymizer, *, mybatis_generator: bool = False, logback: bool = False) -> str:
     if PRIVATE_KEY_BLOCK_RE.search(text):
         text, count = PRIVATE_KEY_BLOCK_RE.subn("REDACTED_PRIVATE_KEY_BLOCK", text)
         pseudonymizer.counts["private_key_block"] += count
@@ -542,9 +559,7 @@ def redact_generic_text(text: str, key_patterns: list[re.Pattern[str]], pseudony
 
     def assignment_sub(match: re.Match[str]) -> str:
         key = match.group("key")
-        if (mybatis_generator
-                and key in {"enableSelectByPrimaryKey", "enableSelectByExample"}
-                and match["value"] in {"true", "false"}):
+        if mybatis_generator and is_generator_metadata(key, match["value"]):
             return match.group(0)
         if not is_sensitive_key(key, key_patterns):
             return match.group(0)
@@ -605,9 +620,12 @@ def redact_generic_text(text: str, key_patterns: list[re.Pattern[str]], pseudony
             )
         def domain_sub(match: re.Match[str]) -> str:
             value = match["value"]
-            if (mybatis_generator
-                    and re.search(r"<[^<>]*\stype\s*=\s*$", line[:match.start()])
-                    and re.fullmatch(r"(?:[A-Za-z_$][\w$]*\.)+[A-Z][\w$]*", value)):
+            prefix = line[:match.start()]
+            class_attribute = (
+                (mybatis_generator and re.search(r"(?:^|[ \t])type\s*=\s*$", prefix))
+                or (logback and re.search(r"(?:^|[ \t])class\s*=\s*$", prefix))
+            )
+            if class_attribute and re.fullmatch(r"(?:[A-Za-z_$][\w$]*\.)+[A-Z][\w$]*", value):
                 return match.group(0)
             return f"{match['quote']}{pseudonymizer.domain(value)}{match['quote']}"
 
@@ -708,11 +726,13 @@ def redact_file(path: Path, key_patterns: list[re.Pattern[str]], pseudonymizer: 
     if path.name == "pom.xml":
         text = redact_pom_text(text, key_patterns, pseudonymizer)
     elif path.suffix.lower() in {".yml", ".yaml", ".properties", ".xml", ".conf", ".cfg", ".ini", ".toml"}:
-        text = replace_config_lines(text, key_patterns, pseudonymizer, yaml=path.suffix.lower() in {".yml", ".yaml"})
+        text = replace_config_lines(text, key_patterns, pseudonymizer, yaml=path.suffix.lower() in {".yml", ".yaml"},
+                                    mybatis_generator=path.name == "generatorConfig.xml")
 
     if path.name != "pom.xml":
         text = redact_generic_text(text, key_patterns, pseudonymizer,
-                                   mybatis_generator=path.name == "generatorConfig.xml")
+                                   mybatis_generator=path.name == "generatorConfig.xml",
+                                   logback=path.name in {"logback.xml", "logback-spring.xml", "logback-test.xml"})
     for placeholder, element in protected_group_ids.items():
         text = text.replace(placeholder, element)
     if text != original:

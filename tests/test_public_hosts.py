@@ -2,6 +2,28 @@ import unittest
 
 
 class TestPublicHosts(unittest.TestCase):
+    def test_logback_class_preserved_while_url_and_password_are_redacted(self):
+        import re
+        import tempfile
+        from collections import Counter
+        from pathlib import Path
+        from safe_repo_export.engine import Pseudonymizer, read_list, redact_file
+
+        policy = Path(__file__).resolve().parents[1] / "safe_repo_export/policies/safe-repo-export-redact-keys.list"
+        patterns = [re.compile(rule, re.I) for rule in read_list(policy)]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "logback-spring.xml"
+            path.write_text('<appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">\n'
+                            '<encoder\n class="ch.qos.logback.classic.encoder.PatternLayoutEncoder"/>\n'
+                            '<url>https://private.internal/log</url><password>fixture-secret</password>\n'
+                            '</appender>', encoding="utf-8")
+            redact_file(path, patterns, Pseudonymizer(b"test", set()), Counter())
+            result = path.read_text(encoding="utf-8")
+            self.assertIn('class="ch.qos.logback.core.ConsoleAppender"', result)
+            self.assertIn('class="ch.qos.logback.classic.encoder.PatternLayoutEncoder"', result)
+            self.assertNotIn("private.internal", result)
+            self.assertIn("<password>REDACTED_SECRET</password>", result)
+
     def test_jdbc_credentials_are_not_replaced_with_urls(self):
         import re
         import tempfile

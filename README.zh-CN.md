@@ -6,6 +6,8 @@
 
 六份默认规则、Redis key、EVM 地址/哈希及 YAML/JSON 差异详见 [默认规则说明](docs/DEFAULT_RULES.md)。
 
+MyBatis Generator、Logback 的属性保留规则及本机 curl 示例见 [默认规则说明](docs/DEFAULT_RULES.md#mybatis-generator--logback)。
+
 ## 安装与快速使用
 
 ```sh

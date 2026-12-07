@@ -6,6 +6,8 @@ Export filtered, sanitized Git snapshots for sharing or code analysis. Python 3.
 
 Default preservation/redaction decisions, Redis keys, EVM addresses/hashes, YAML/JSON differences and all six policies: [Default rules](docs/DEFAULT_RULES.md).
 
+See [XML configuration and local curl examples](docs/DEFAULT_RULES.md#mybatis-generator--logback) for which MyBatis Generator and Logback attributes are preserved.
+
 ## Install and quick start
 
 ```sh
