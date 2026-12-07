@@ -5,6 +5,12 @@
 Versions and dates follow repository tags and commits. A tag records source history, not confirmation of a successful PyPI upload.
 版本与日期以仓库 tag、提交为准；存在 tag 不代表 PyPI 上传已成功。后续每次发布前将未发布条目归入对应版本。
 
+## 0.1.7 — 2026-12-07
+
+- Add Apache and Apple developer documentation hosts to the allowlist and preserve Unix and Windows Maven Wrapper download URL variable references. / 白名单新增 Apache 和 Apple 开发者文档主机，并保留 Unix 和 Windows Maven Wrapper 下载地址的变量引用。
+
+- Document the local/PyPI installer entry points and package both scripts in the source distribution. / 同步本地与 PyPI 安装入口，将两个脚本纳入源码包。
+
 ## 0.1.6 — 2026-12-07
 
 - Preserve MyBatis Generator credential property references and select/delete/update switches across multiline attributes. / 保留 MyBatis Generator 的凭据属性引用及跨行的查询、删除、更新开关。

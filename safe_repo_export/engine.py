@@ -544,7 +544,7 @@ def strip_sql_dml(text: str) -> tuple[str, int]:
     return "".join(output), removed
 
 
-def redact_generic_text(text: str, key_patterns: list[re.Pattern[str]], pseudonymizer: Pseudonymizer, *, mybatis_generator: bool = False, logback: bool = False) -> str:
+def redact_generic_text(text: str, key_patterns: list[re.Pattern[str]], pseudonymizer: Pseudonymizer, *, mybatis_generator: bool = False, logback: bool = False, maven_wrapper: bool = False) -> str:
     if PRIVATE_KEY_BLOCK_RE.search(text):
         text, count = PRIVATE_KEY_BLOCK_RE.subn("REDACTED_PRIVATE_KEY_BLOCK", text)
         pseudonymizer.counts["private_key_block"] += count
@@ -559,6 +559,12 @@ def redact_generic_text(text: str, key_patterns: list[re.Pattern[str]], pseudony
 
     def assignment_sub(match: re.Match[str]) -> str:
         key = match.group("key")
+        if (maven_wrapper and key == "jarUrl" and match["quote"] == '"'
+                and re.fullmatch(r"\$(?:value|MVNW_REPOURL/[-A-Za-z0-9_./]+\.jar)", match["value"])):
+            return match.group(0)
+        if (maven_wrapper and key.upper() == "DOWNLOAD_URL"
+                and re.fullmatch(r"%MVNW_REPOURL%/[-A-Za-z0-9_./]+\.jar", match["value"], re.I)):
+            return match.group(0)
         if mybatis_generator and is_generator_metadata(key, match["value"]):
             return match.group(0)
         if not is_sensitive_key(key, key_patterns):
@@ -732,7 +738,8 @@ def redact_file(path: Path, key_patterns: list[re.Pattern[str]], pseudonymizer: 
     if path.name != "pom.xml":
         text = redact_generic_text(text, key_patterns, pseudonymizer,
                                    mybatis_generator=path.name == "generatorConfig.xml",
-                                   logback=path.name in {"logback.xml", "logback-spring.xml", "logback-test.xml"})
+                                   logback=path.name in {"logback.xml", "logback-spring.xml", "logback-test.xml"},
+                                   maven_wrapper=path.name.lower() in {"mvnw", "mvnw.cmd"})
     for placeholder, element in protected_group_ids.items():
         text = text.replace(placeholder, element)
     if text != original:

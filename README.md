@@ -133,9 +133,9 @@ Java PEM `String.format` assembly using a `%s` body and a variable argument is p
 ## Local source installation and command locations
 
 ```sh
-./install.sh                         # macOS/Linux
+./install-local.sh                         # macOS/Linux
 python install.py                    # Windows / cross-platform
-./install.sh --venv ../safe-repo-export-env
+./install-local.sh --venv ../safe-repo-export-env
 ```
 
 | Option | Meaning |

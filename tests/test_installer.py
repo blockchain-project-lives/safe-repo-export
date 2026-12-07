@@ -87,7 +87,7 @@ class ShellEntryTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         self.project = Path(self.temporary.name) / "project with spaces"
         self.project.mkdir()
-        for name in ("install.sh", "install.py", "bump_version.sh", "commit_and_tag.sh", "pyproject.toml"):
+        for name in ("install-local.sh", "install.py", "bump_version.sh", "commit_and_tag.sh", "pyproject.toml"):
             shutil.copy2(root / name, self.project / name)
         (self.project / "scripts").mkdir()
         shutil.copy2(root / "scripts/bump_version.py", self.project / "scripts/bump_version.py")
@@ -116,14 +116,14 @@ class ShellEntryTests(unittest.TestCase):
         self.assertEqual(version.read_bytes(), original)
 
     def test_install_wrapper_uses_its_own_project_directory(self):
-        result = self.run_wrapper("install.sh", "--dry-run")
+        result = self.run_wrapper("install-local.sh", "--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(str(self.project / ".venv"), result.stdout)
         self.assertFalse((self.project / ".venv").exists())
 
     def test_explicit_missing_python_fails_before_mutation(self):
         environment = dict(os.environ, SAFE_REPO_EXPORT_PYTHON="/missing/python with spaces")
-        result = self.run_wrapper("install.sh", "--dry-run", env=environment)
+        result = self.run_wrapper("install-local.sh", "--dry-run", env=environment)
         self.assertEqual(result.returncode, 2)
         self.assertIn("Python 3.10", result.stderr)
         self.assertFalse((self.project / ".venv").exists())

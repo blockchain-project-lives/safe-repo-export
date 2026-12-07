@@ -133,9 +133,9 @@ Java 中使用 `%s` 正文和变量参数拼接 PEM 的 `String.format` 表达�
 ## 本地源码安装与命令位置
 
 ```sh
-./install.sh                         # macOS/Linux
+./install-local.sh                         # macOS/Linux
 python install.py                    # Windows / cross-platform
-./install.sh --venv ../safe-repo-export-env
+./install-local.sh --venv ../safe-repo-export-env
 ```
 
 | 参数 | 说明 |
