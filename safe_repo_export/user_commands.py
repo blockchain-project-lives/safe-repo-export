@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .exporter import file_lock
 
-COMMANDS = ("safe-repo-export", "safe-repo-export-version")
+COMMANDS = ("safe-repo-export", "safe-repo-export-version", "safe-repo-export-migrate")
 OWNER = b"Managed by safe-repo-export installer"
 BEGIN = b"# BEGIN MANAGED BLOCK: safe-repo-export-path"
 END = b"# END MANAGED BLOCK: safe-repo-export-path"

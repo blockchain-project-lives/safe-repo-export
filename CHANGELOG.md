@@ -5,6 +5,16 @@
 Versions and dates follow repository tags and commits. A tag records source history, not confirmation of a successful PyPI upload.
 版本与日期以仓库 tag、提交为准；存在 tag 不代表 PyPI 上传已成功。后续每次发布前将未发布条目归入对应版本。
 
+## 0.1.8 — 2026-12-07
+
+- Recognize the exact RSA type-label rule in sanitize-skip during residual scans. / 避免内置扫描误报 sanitize-skip 中的 RSA 类型标签规则。
+
+- Add safe-repo-export-migrate to make legacy prefixes explicit in the two policy files. / 新增命令，为两份旧规则补齐显式前缀。
+
+- Support explicit path:, line: and regex: rules with legacy compatibility and separate sanitize/Gitleaks scopes. / 增加显式规则前缀，兼容旧写法并隔离键名脱敏与扫描忽略。
+
+- Preserve the Java `PRIVATE_KEY = "RSAPrivateKey"` type label. / 保留 Java 中的 RSA 私钥类型标签。
+
 ## 0.1.7 — 2026-12-07
 
 - Add Apache and Apple developer documentation hosts to the allowlist and preserve Unix and Windows Maven Wrapper download URL variable references. / 白名单新增 Apache 和 Apple 开发者文档主机，并保留 Unix 和 Windows Maven Wrapper 下载地址的变量引用。

@@ -8,6 +8,10 @@
 
 MyBatis Generator、Logback 的属性保留规则及本机 curl 示例见 [默认规则说明](docs/DEFAULT_RULES.md#mybatis-generator--logback)。
 
+整文件和行级例外的写法见[规则说明](docs/DEFAULT_RULES.md#sanitize-skip--gitleaks-ignore)。
+
+在包含 .safe-repo-export/ 的目录运行 `safe-repo-export-migrate`，为两份旧规则补上显式前缀。
+
 ## 安装与快速使用
 
 ```sh
@@ -83,7 +87,7 @@ safe-repo-export init --directory /path/to/rules
 | `safe-repo-export-exclude.list` | 始终移除的路径/通配符 |
 | `safe-repo-export-redact-keys.list` | 不区分大小写的敏感键正则 |
 | `safe-repo-export-public-hosts.list` | 可保留的主机名，也匹配其子域名 |
-| `safe-repo-export-sanitize-skip.list` | 跳过脱敏、内置扫描及 Gitleaks 的路径 |
+| `safe-repo-export-sanitize-skip.list` | 整文件跳过规则及键名脱敏行级例外 |
 | `safe-repo-export-gitleaks-ignore.list` | 仅忽略 Gitleaks：整行、regex: 或 path: |
 
 优先级：显式命令行规则文件 > 所选 commit 中的规则（`--worktree` 时为工作区规则）> 包内默认规则。每个文件完整替换同类默认规则；空 include 不保留任何源文件。空行和 `#` 注释忽略；路径统一使用 `/`，`**/` 可匹配零层目录。保留的 `.list` 文件字节不变，但仍受路径过滤及内置扫描约束。
@@ -91,7 +95,7 @@ safe-repo-export init --directory /path/to/rules
 白名单也匹配子域名；带凭据或查询参数的 URL 不因白名单免于脱敏。`sanitize-skip` 同时跳过脱敏和扫描，`gitleaks-ignore` 只影响 Gitleaks。忽略规则示例：
 
 ```text
-assertEquals("example", result);
+line:assertEquals("example", result);
 regex:assertEquals\(.*\);
 path:tests/fixtures/**
 ```
@@ -147,12 +151,12 @@ python install.py                    # Windows / cross-platform
 | `--dry-run` | 只预览目标位置 |
 | `-h, --help` | 显示帮助 |
 
-安装包位于专用虚拟环境；`~/.local/bin` 的两个命令只是入口，并非安装进系统 Python。必要时配置用户 PATH，新终端可直接调用。环境由安装器管理，源码未变时复用；失败重建恢复旧环境。可用 `SAFE_REPO_EXPORT_PYTHON` 指定 Shell 安装器的解释器。
+安装包位于专用虚拟环境；`~/.local/bin` 的命令只是入口，并非安装进系统 Python。必要时配置用户 PATH，新终端可直接调用。环境由安装器管理，源码未变时复用；失败重建恢复旧环境。可用 `SAFE_REPO_EXPORT_PYTHON` 指定 Shell 安装器的解释器。
 
 若 pip 显示新版本但命令仍是旧版，用 `type -a safe-repo-export` 检查入口。切回 pyenv 安装时，可删除安装器入口再刷新：
 
 ```sh
-rm -f ~/.local/bin/safe-repo-export ~/.local/bin/safe-repo-export-version
+rm -f ~/.local/bin/safe-repo-export ~/.local/bin/safe-repo-export-version ~/.local/bin/safe-repo-export-migrate
 pyenv rehash
 rehash
 safe-repo-export --version

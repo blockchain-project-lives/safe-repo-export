@@ -427,7 +427,7 @@ def export(args) -> Path:
                     return git(repo, "show", f"{commit}:{name}")
                 replacement_rules = replacements.load_rules(read_replacement_input)
                 for rule in replacement_rules:
-                    if engine.matches_any(rule.file, engine.read_list(policies["skip_list"])):
+                    if engine.matches_any(rule.file, engine.read_skip_rules(policies["skip_list"])[0]):
                         raise ExportError("Replacement targets cannot be exempt from redaction and scanning")
                 engine.command_generate_salt(argparse.Namespace(output=str(salt)))
                 executables: set[str] = set()

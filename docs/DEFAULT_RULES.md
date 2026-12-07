@@ -77,15 +77,23 @@ Allowlisting is not a scan exemption. Configuration/POM URLs with userinfo/query
 
 ### sanitize-skip / gitleaks-ignore
 
-| 规则 / Policy | 写法 / Syntax | 影响 / Effect |
+| 写法 / Syntax | sanitize-skip | gitleaks-ignore |
 |---|---|---|
-| sanitize-skip | `tests/fixtures/**` | 匹配文件跳过脱敏、内置扫描、Gitleaks；仍受 include/exclude 限制 / Skip redaction and both scans, but not path filtering |
-| gitleaks-ignore | 完整原始行 / Full original line | 仅忽略匹配行的 Gitleaks 发现 / Gitleaks-only line ignore |
-| gitleaks-ignore | `regex:assertEquals\(.*\);` | Python 正则匹配整行；不是子串搜索 / Python regex full-line match |
-| gitleaks-ignore | `path:tests/fixtures/**` | 仅忽略匹配路径的 Gitleaks 发现 / Gitleaks-only path ignore |
+| path: | 整文件跳过脱敏和两项扫描，仍受路径过滤约束 / Skip file redaction and both scans | 仅忽略路径对应的 Gitleaks 发现 / Gitleaks path ignore |
+| line: | 原始整行匹配，跳过键名脱敏 / Skip key-based redaction for the original line | 忽略对应行的 Gitleaks 发现 / Ignore matching Gitleaks findings |
+| regex: | Python 正则整行匹配原始行，作用同 line: / Same scope as line: | Python 正则整行匹配导出后的行 / Match full exported lines |
+| 无前缀 / Bare entry | 兼容旧路径规则 / Legacy path | 兼容旧整行规则 / Legacy exact line |
+
+行匹配忽略首尾空白。行级 sanitize-skip 适用于单行键值，JSON 支持同行标量属性。已知凭据处理和内置残留扫描继续执行。
+
+Line matching trims surrounding whitespace. Line-level sanitize rules apply to single-line key/value entries including JSON scalar members. Recognizable-secret processing and residual scanning still run.
 
 默认跳过上述 MyBatis XML。Gitleaks 专用忽略列表默认无生效项。多行 Gitleaks 发现需覆盖的每一行都匹配。直接运行 Gitleaks 不读取本工具 list。
 The skip list defaults to the MyBatis XML pattern above. The Gitleaks-only ignore list is empty by default. Every covered line must match for multiline Gitleaks findings. Direct Gitleaks commands do not read these policies.
+
+Run `safe-repo-export-migrate` in the directory containing `.safe-repo-export/` to make legacy prefixes explicit. It adds `line:` for Gitleaks and `path:` for sanitize-skip. Existing prefixes, comments and blank lines are preserved. Missing files are skipped, and rerunning makes no further changes.
+
+在包含 `.safe-repo-export/` 的目录执行该命令。它只补齐上面两份规则的旧条目，保留已有前缀、注释和空行。缺失文件自动跳过，可重复执行。
 
 ## 3. 源码 vs 配置：哪些保留？ / Source vs configuration
 

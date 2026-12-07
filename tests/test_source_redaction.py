@@ -2,6 +2,16 @@ import unittest
 
 
 class TestSourceRedaction(unittest.TestCase):
+    def test_rsa_private_key_type_label_is_preserved(self):
+        from safe_repo_export.engine import Pseudonymizer, redact_source_text
+
+        pseudo = Pseudonymizer(b"test", set())
+        label = 'private static final String PRIVATE_KEY = "RSAPrivateKey";'
+        self.assertEqual(redact_source_text(label, pseudo), label)
+        credential = label.replace("RSAPrivateKey", "fixture-key-material")
+        self.assertEqual(redact_source_text(credential, pseudo),
+                         label.replace("RSAPrivateKey", "REDACTED_SECRET"))
+
     def test_string_lists_preserved_and_sensitive_map_values_redacted(self):
         from safe_repo_export.engine import Pseudonymizer, redact_source_text
         examples = [

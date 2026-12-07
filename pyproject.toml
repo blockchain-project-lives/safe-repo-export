@@ -18,6 +18,7 @@ classifiers = [
 
 [project.scripts]
 safe-repo-export = "safe_repo_export.cli:main"
+safe-repo-export-migrate = "safe_repo_export.migrate:main"
 safe-repo-export-version = "safe_repo_export.release:main"
 
 [tool.setuptools]

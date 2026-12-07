@@ -8,6 +8,10 @@ Default preservation/redaction decisions, Redis keys, EVM addresses/hashes, YAML
 
 See [XML configuration and local curl examples](docs/DEFAULT_RULES.md#mybatis-generator--logback) for which MyBatis Generator and Logback attributes are preserved.
 
+See [rule syntax](docs/DEFAULT_RULES.md#sanitize-skip--gitleaks-ignore) for file and line exceptions.
+
+Run `safe-repo-export-migrate` from the directory containing .safe-repo-export/ to add explicit prefixes to the two legacy rule files.
+
 ## Install and quick start
 
 ```sh
@@ -83,15 +87,15 @@ safe-repo-export init --directory /path/to/rules
 | `safe-repo-export-exclude.list` | Paths/globs always removed |
 | `safe-repo-export-redact-keys.list` | Case-insensitive sensitive-key regexes |
 | `safe-repo-export-public-hosts.list` | Hosts allowed to remain, including their subdomains |
-| `safe-repo-export-sanitize-skip.list` | Paths exempt from redaction, built-in scan and Gitleaks |
+| `safe-repo-export-sanitize-skip.list` | Path exemptions and line-level key redaction exceptions |
 | `safe-repo-export-gitleaks-ignore.list` | Gitleaks-only complete lines, regex: or path: rules |
 
 Precedence: explicit CLI policy > selected commit’s policy (working-tree policy with `--worktree`) > bundled default. Each file replaces its default completely; an empty include retains no source files. Blank lines and `#` comments are ignored. Use `/` paths; `**/` can match zero directories. Retained `.list` bytes are preserved but still subject to path filtering and the built-in scan.
 
-Host entries also match subdomains; credentials or URL query parameters are not exempted. `sanitize-skip` bypasses redaction and scanning; `gitleaks-ignore` affects only Gitleaks. Ignore examples:
+Host entries also match subdomains; credentials or URL query parameters are not exempted. Both rule files support explicit prefixes. See [rule semantics](docs/DEFAULT_RULES.md#sanitize-skip--gitleaks-ignore). Gitleaks ignore examples:
 
 ```text
-assertEquals("example", result);
+line:assertEquals("example", result);
 regex:assertEquals\(.*\);
 path:tests/fixtures/**
 ```
@@ -147,12 +151,12 @@ python install.py                    # Windows / cross-platform
 | `--dry-run` | Only preview destination |
 | `-h, --help` | Show help |
 
-The package lives in a dedicated virtual environment. The two `~/.local/bin` launchers do not install it into system Python. The installer configures user PATH when needed for new terminals, reuses unchanged source and restores the prior environment on failed rebuild. `SAFE_REPO_EXPORT_PYTHON` selects the Shell installer’s interpreter.
+The package lives in a dedicated virtual environment. The `~/.local/bin` launchers do not install it into system Python. The installer configures user PATH when needed for new terminals, reuses unchanged source and restores the prior environment on failed rebuild. `SAFE_REPO_EXPORT_PYTHON` selects the Shell installer’s interpreter.
 
 If pip reports a new version but the CLI is old, inspect `type -a safe-repo-export`. To switch back to a pyenv installation, remove installer launchers and refresh:
 
 ```sh
-rm -f ~/.local/bin/safe-repo-export ~/.local/bin/safe-repo-export-version
+rm -f ~/.local/bin/safe-repo-export ~/.local/bin/safe-repo-export-version ~/.local/bin/safe-repo-export-migrate
 pyenv rehash
 rehash
 safe-repo-export --version

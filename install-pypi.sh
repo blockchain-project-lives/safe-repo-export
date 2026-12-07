@@ -4,7 +4,7 @@ set -Eeuo pipefail
 main() {
   local launcher name installed_version cli_version resolved shim
   local -a managed_launchers=()
-  local -a commands=(safe-repo-export safe-repo-export-version)
+  local -a commands=(safe-repo-export safe-repo-export-version safe-repo-export-migrate)
 
   if ! command -v pyenv >/dev/null; then
     printf 'ERROR: pyenv is required and must be on PATH.\n' >&2

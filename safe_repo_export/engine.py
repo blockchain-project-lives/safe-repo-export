@@ -20,7 +20,7 @@ import stat
 import sys
 from collections import Counter
 from pathlib import Path, PurePosixPath
-from typing import Any, Iterable, NoReturn
+from typing import AbstractSet, Any, Iterable, NoReturn
 from urllib.parse import urlsplit
 
 
@@ -115,7 +115,7 @@ def is_source_credential_key(key: str) -> bool:
     return bool(SOURCE_CREDENTIAL_RE.search(normalized))
 
 
-def redact_source_text(text: str, pseudonymizer: "Pseudonymizer") -> str:
+def redact_source_text(text: str, pseudonymizer: "Pseudonymizer", *, key_skip: AbstractSet[str] = frozenset()) -> str:
     def known_secrets(value: str) -> str:
         for name, pattern, replacement in (
             ("private_key_block", PRIVATE_KEY_BLOCK_RE, "REDACTED_PRIVATE_KEY_BLOCK"),
@@ -176,9 +176,13 @@ def redact_source_text(text: str, pseudonymizer: "Pseudonymizer") -> str:
         if put_value and key == put_value.group(1) and value in metadata.get(normalize_key(key), ()):
             return token
         # This exact kind label describes a key type, not its material.
-        if assignment and key == "KIND_PRIVATEKEY" and value == "privatekey":
+        if assignment and (key, value) in {
+            ("KIND_PRIVATEKEY", "privatekey"),
+            ("PRIVATE_KEY", "RSAPrivateKey"),
+        }:
             return token
-        if key and is_source_credential_key(key) and value.strip():
+        if (key and is_source_credential_key(key) and value.strip()
+                and not skip_key_match(text, match.start(), match.end(), key_skip)):
             # Preserve environment references, placeholders and dynamic templates.
             if not re.match(r"^(?:REDACTED_|\$\{|<[^>]+>$)", value):
                 if "${" not in value and "\n" not in value:
@@ -205,6 +209,39 @@ def read_list(path: Path) -> list[str]:
             continue
         result.append(line)
     return result
+
+
+def read_skip_rules(path: Path | None) -> tuple[list[str], set[str], list[re.Pattern[str]]]:
+    paths, lines, regexes = [], set(), []
+    for number, rule in enumerate(read_list(path) if path else [], 1):
+        if rule.startswith(("path:", "line:", "regex:")):
+            kind, value = rule.split(":", 1)
+            value = value.strip()
+            if not value:
+                fail(f"empty sanitize-skip rule at entry {number}")
+            if kind == "line":
+                lines.add(value)
+                continue
+            if kind == "regex":
+                try:
+                    regexes.append(re.compile(value))
+                except re.error:
+                    fail(f"invalid sanitize-skip regex at entry {number}")
+                continue
+        else:
+            value = rule
+        if PurePosixPath(value).is_absolute() or ".." in PurePosixPath(value).parts:
+            fail(f"invalid sanitize-skip path at entry {number}")
+        paths.append(value)
+    return paths, lines, regexes
+
+
+def skip_key_match(text: str, start: int, end: int, lines: AbstractSet[str]) -> bool:
+    if not lines or "\n" in text[start:end] or "\r" in text[start:end]:
+        return False
+    left = max(text.rfind("\n", 0, start), text.rfind("\r", 0, start))
+    right = min((pos for pos in (text.find("\r", end), text.find("\n", end)) if pos >= 0), default=len(text))
+    return text[left + 1:right].strip() in lines
 
 
 def match_pattern(relative: str, pattern: str) -> bool:
@@ -435,13 +472,16 @@ def is_generator_metadata(key: str, value: str) -> bool:
     return False
 
 
-def replace_config_lines(text: str, key_patterns: list[re.Pattern[str]], pseudonymizer: Pseudonymizer, *, yaml: bool = False, mybatis_generator: bool = False) -> str:
+def replace_config_lines(text: str, key_patterns: list[re.Pattern[str]], pseudonymizer: Pseudonymizer, *, yaml: bool = False, mybatis_generator: bool = False, key_skip: AbstractSet[str] = frozenset()) -> str:
     output: list[str] = []
     config_re = re.compile(r"^(?P<indent>[ \t]*(?:#[ \t]*)?)(?P<key>[A-Za-z0-9_.-]{1,160})(?P<sep>[ \t]*[:=][ \t]*)(?P<value>.*)$")
     xml_re = re.compile(r"<(?P<key>[A-Za-z0-9_.:-]+)>(?P<value>.*?)</(?P=key)>", re.I)
     for line in text.splitlines(keepends=True):
         ending = "\r\n" if line.endswith("\r\n") else "\n" if line.endswith("\n") else ""
         body = line[:-len(ending)] if ending else line
+        if body.strip() in key_skip:
+            output.append(line)
+            continue
         match = config_re.match(body)
         if match and is_sensitive_key(match.group("key"), key_patterns):
             value = match.group("value")
@@ -544,7 +584,7 @@ def strip_sql_dml(text: str) -> tuple[str, int]:
     return "".join(output), removed
 
 
-def redact_generic_text(text: str, key_patterns: list[re.Pattern[str]], pseudonymizer: Pseudonymizer, *, mybatis_generator: bool = False, logback: bool = False, maven_wrapper: bool = False) -> str:
+def redact_generic_text(text: str, key_patterns: list[re.Pattern[str]], pseudonymizer: Pseudonymizer, *, mybatis_generator: bool = False, logback: bool = False, maven_wrapper: bool = False, key_skip: AbstractSet[str] = frozenset()) -> str:
     if PRIVATE_KEY_BLOCK_RE.search(text):
         text, count = PRIVATE_KEY_BLOCK_RE.subn("REDACTED_PRIVATE_KEY_BLOCK", text)
         pseudonymizer.counts["private_key_block"] += count
@@ -558,6 +598,8 @@ def redact_generic_text(text: str, key_patterns: list[re.Pattern[str]], pseudony
     pseudonymizer.counts["telegram_bot_token"] += count
 
     def assignment_sub(match: re.Match[str]) -> str:
+        if skip_key_match(text, match.start(), match.end(), key_skip):
+            return match.group(0)
         key = match.group("key")
         if (maven_wrapper and key == "jarUrl" and match["quote"] == '"'
                 and re.fullmatch(r"\$(?:value|MVNW_REPOURL/[-A-Za-z0-9_./]+\.jar)", match["value"])):
@@ -582,6 +624,8 @@ def redact_generic_text(text: str, key_patterns: list[re.Pattern[str]], pseudony
     )
 
     def put_sub(match: re.Match[str]) -> str:
+        if skip_key_match(text, match.start(), match.end(), key_skip):
+            return match.group(0)
         key = match.group("key")
         if not is_sensitive_key(key, key_patterns):
             return match.group(0)
@@ -640,7 +684,7 @@ def redact_generic_text(text: str, key_patterns: list[re.Pattern[str]], pseudony
     return "".join(lines)
 
 
-def redact_pom_text(text: str, key_patterns: list[re.Pattern[str]], pseudonymizer: Pseudonymizer) -> str:
+def redact_pom_text(text: str, key_patterns: list[re.Pattern[str]], pseudonymizer: Pseudonymizer, *, key_skip: AbstractSet[str] = frozenset()) -> str:
     """Preserve Maven identifiers; redact explicit HTTP(S) URLs and keyed values."""
     def keyed_value(key: str, value: str) -> str:
         if not is_sensitive_key(key.split(":")[-1], key_patterns):
@@ -654,6 +698,8 @@ def redact_pom_text(text: str, key_patterns: list[re.Pattern[str]], pseudonymize
         return str(replacement_for_key(key, value, pseudonymizer))
 
     def element_sub(match: re.Match[str]) -> str:
+        if skip_key_match(text, match.start(), match.end(), key_skip):
+            return match.group(0)
         return match["open"] + keyed_value(match["key"], match["value"]) + match["close"]
 
     # Match leaf elements only, including multiline values, without rewriting XML.
@@ -664,6 +710,8 @@ def redact_pom_text(text: str, key_patterns: list[re.Pattern[str]], pseudonymize
 
     def tag_sub(match: re.Match[str]) -> str:
         def attribute_sub(attribute: re.Match[str]) -> str:
+            if skip_key_match(text, match.start() + attribute.start(), match.start() + attribute.end(), key_skip):
+                return attribute.group(0)
             return (attribute["prefix"] + attribute["quote"] +
                     keyed_value(attribute["key"], attribute["value"]) + attribute["quote"])
         return re.sub(
@@ -678,7 +726,8 @@ def redact_pom_text(text: str, key_patterns: list[re.Pattern[str]], pseudonymize
     )
 
 
-def redact_file(path: Path, key_patterns: list[re.Pattern[str]], pseudonymizer: Pseudonymizer, counts: Counter[str]) -> None:
+def redact_file(path: Path, key_patterns: list[re.Pattern[str]], pseudonymizer: Pseudonymizer, counts: Counter[str], *, skip_lines: AbstractSet[str] = frozenset(),
+                skip_regexes: Iterable[re.Pattern[str]] = ()) -> None:
     # Policy/list text is executable matching configuration, not application data.
     # Preserve bytes exactly, including regex escapes and original source lines.
     if path.suffix.lower() == ".list":
@@ -692,8 +741,11 @@ def redact_file(path: Path, key_patterns: list[re.Pattern[str]], pseudonymizer: 
         with path.open(encoding="utf-8", errors="replace", newline="") as source:
             original = source.read()
 
+    key_skip = {line.strip() for line in original.splitlines()
+                if line.strip() in skip_lines or any(pattern.fullmatch(line.strip()) for pattern in skip_regexes)}
+
     if is_source_file(path):
-        text = redact_source_text(original, pseudonymizer)
+        text = redact_source_text(original, pseudonymizer, key_skip=key_skip)
         if text != original:
             with path.open("w", encoding="utf-8", newline="") as output:
                 output.write(text)
@@ -718,10 +770,38 @@ def redact_file(path: Path, key_patterns: list[re.Pattern[str]], pseudonymizer: 
         )
     if path.suffix.lower() == ".json":
         try:
-            parsed = json.loads(text)
+            json_text = text
+            aliases = {}
+            if key_skip:
+                # Mask only scalar member names on matching lines, then restore
+                # them after structured redaction. Values still undergo scanning.
+                prefix = "SAFE_REPO_EXPORT_JSON_MEMBER_"
+                while prefix in text:
+                    prefix += "_"
+                string = r'"(?:\\.|[^"\\])*"'
+                member = re.compile(
+                    rf'(?P<key>{string})(?P<sep>\s*:\s*)'
+                    rf'(?P<value>{string}|true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)'
+                    rf'(?=\s*[,}}])|{string}'
+                )
+
+                def alias_member(match: re.Match[str]) -> str:
+                    if not match["key"] or not skip_key_match(text, *match.span(), key_skip):
+                        return match.group(0)
+                    key = json.loads(match["key"])
+                    if not is_sensitive_key(key, key_patterns):
+                        return match.group(0)
+                    alias = f"{prefix}{len(aliases)}"
+                    aliases[alias] = key
+                    return json.dumps(alias) + match["sep"] + match["value"]
+
+                json_text = member.sub(alias_member, text)
+            parsed = json.loads(json_text)
             sanitized, changed = redact_json(parsed, key_patterns, pseudonymizer)
             if changed:
                 text = json.dumps(sanitized, ensure_ascii=False, indent=2) + "\n"
+                for alias, key in aliases.items():
+                    text = text.replace(json.dumps(alias) + ":", json.dumps(key, ensure_ascii=False) + ":")
         except json.JSONDecodeError:
             pass
 
@@ -730,16 +810,16 @@ def redact_file(path: Path, key_patterns: list[re.Pattern[str]], pseudonymizer: 
         counts["sql_data_statements_removed"] += removed
 
     if path.name == "pom.xml":
-        text = redact_pom_text(text, key_patterns, pseudonymizer)
+        text = redact_pom_text(text, key_patterns, pseudonymizer, key_skip=key_skip)
     elif path.suffix.lower() in {".yml", ".yaml", ".properties", ".xml", ".conf", ".cfg", ".ini", ".toml"}:
         text = replace_config_lines(text, key_patterns, pseudonymizer, yaml=path.suffix.lower() in {".yml", ".yaml"},
-                                    mybatis_generator=path.name == "generatorConfig.xml")
+                                    mybatis_generator=path.name == "generatorConfig.xml", key_skip=key_skip)
 
     if path.name != "pom.xml":
         text = redact_generic_text(text, key_patterns, pseudonymizer,
                                    mybatis_generator=path.name == "generatorConfig.xml",
                                    logback=path.name in {"logback.xml", "logback-spring.xml", "logback-test.xml"},
-                                   maven_wrapper=path.name.lower() in {"mvnw", "mvnw.cmd"})
+                                   maven_wrapper=path.name.lower() in {"mvnw", "mvnw.cmd"}, key_skip=key_skip)
     for placeholder, element in protected_group_ids.items():
         text = text.replace(placeholder, element)
     if text != original:
@@ -790,8 +870,12 @@ def scan_residuals(root: Path, skip_patterns: Iterable[str] = ()) -> list[dict[s
         offset = 0
         for line_number, line in enumerate(text.splitlines(keepends=True), start=1):
             for rule_name, pattern in RESIDUAL_RULES.items():
-                if is_source_file(path) and rule_name == "unredacted-secret-literal":
-                    continue
+                if rule_name == "unredacted-secret-literal":
+                    if is_source_file(path):
+                        continue
+                    if (relative == ".safe-repo-export/safe-repo-export-sanitize-skip.list"
+                            and line.strip() == 'line:private static final String PRIVATE_KEY = "RSAPrivateKey";'):
+                        continue
                 if any(rule_name != "private-key-block" or offset + match.start() not in harmless_headers
                        for match in pattern.finditer(line)):
                     findings.append({"rule": rule_name, "file": relative, "line": line_number})
@@ -835,7 +919,7 @@ def command_sanitize(args: argparse.Namespace) -> int:
     root = Path(args.root).resolve()
     if not root.is_dir():
         fail(f"root is not a directory: {root}")
-    skip_patterns = read_list(Path(args.skip_list)) if args.skip_list else []
+    skip_patterns, skip_lines, skip_regexes = read_skip_rules(Path(args.skip_list) if args.skip_list else None)
     includes = read_list(Path(args.include))
     excludes = read_list(Path(args.exclude))
     key_patterns = [re.compile(item, re.I) for item in read_list(Path(args.redact_keys))]
@@ -855,7 +939,7 @@ def command_sanitize(args: argparse.Namespace) -> int:
             if matches_any(path.relative_to(root).as_posix(), skip_patterns):
                 counts["files_exempt_from_sanitization_and_scan"] += 1
                 continue
-            redact_file(path, key_patterns, pseudonymizer, counts)
+            redact_file(path, key_patterns, pseudonymizer, counts, skip_lines=skip_lines, skip_regexes=skip_regexes)
 
     # Match original ignore lines against their sanitized form, never export raw lines.
     if getattr(args, "ignore_state", None):
@@ -880,6 +964,10 @@ def command_sanitize(args: argparse.Namespace) -> int:
                     fail(f"invalid Gitleaks ignore regex at entry {number}")
                 regexes.append(expression)
                 continue
+            if line.startswith("line:"):
+                line = line[5:].strip()
+                if not line:
+                    fail(f"empty Gitleaks ignore line at entry {number}")
             for value in (line, redact_source_text(line, ignore_pseudo), redact_generic_text(line, key_patterns, ignore_pseudo),
                           redact_generic_text(replace_config_lines(line, key_patterns, ignore_pseudo), key_patterns, ignore_pseudo)):
                 signatures.add(hashlib.sha256(value.strip().encode()).hexdigest())
@@ -901,7 +989,7 @@ def command_summarize_gitleaks(args: argparse.Namespace) -> int:
         fail("cannot parse gitleaks report")
     if not isinstance(payload, list) or any(not isinstance(item, dict) for item in payload):
         fail("unexpected gitleaks report shape")
-    skip_patterns = read_list(Path(args.skip_list)) if args.skip_list else []
+    skip_patterns, _, _ = read_skip_rules(Path(args.skip_list) if args.skip_list else None)
     scan_root = Path(args.root).resolve() if args.root else None
     ignore_state = getattr(args, "ignore_state", None)
     policy = json.loads(Path(ignore_state).read_text()) if ignore_state else {}
