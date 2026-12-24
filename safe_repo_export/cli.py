@@ -17,6 +17,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Filter and sanitize a Git commit or working tree for sharing or code analysis.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""Commands:
+  audit                 Compare two committed snapshots using current working-tree policies.
   init                  Write default policies and replacement demos to the current repository's
                         .safe-repo-export/ directory; preserve existing files.
   init-policies         Alias for init.
@@ -24,6 +25,7 @@ def build_parser() -> argparse.ArgumentParser:
 Examples:
   safe-repo-export --output ../sanitized --archive zip
   safe-repo-export --worktree --output ../sanitized --replace
+  safe-repo-export audit --base main --head feature/task-123 --output ../review
   safe-repo-export init
   safe-repo-export init --help
   safe-repo-export init --directory /path/to/project/.safe-repo-export
@@ -44,6 +46,37 @@ Commit edited repository policies before exporting, or use --worktree.""",
     parser.add_argument("--salt-file", help="Private persistent salt (default: OUTPUT.pseudonym-salt)")
     for option, filename in POLICIES.items():
         parser.add_argument("--" + option.replace("_", "-"), help=f"Override {filename}")
+    return parser
+
+
+def build_audit_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="safe-repo-export audit", allow_abbrev=False, exit_on_error=False,
+        description="Build a local review package with two sanitized commits and a Codex prompt.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""Use full or unique abbreviated commit IDs, HEAD, local branches (main,
+refs/heads/main), or local remote-tracking refs (origin/main,
+refs/remotes/origin/main). Branch tips are pinned at startup. No fetch, pull
+or fallback from a missing local branch. Fetch first for newer remote state.
+No tags, revision expressions or ranges. Use full IDs or refs if ambiguous.
+Base must be an ancestor of Head or equal to it. No merge-base substitution.
+Only committed code is read, even in a dirty tree. Both endpoints share the
+current .safe-repo-export/ policies and one salt. No archive or model call.
+
+Examples:
+  safe-repo-export audit --base main --head feature/task-123 --output ../review
+  safe-repo-export audit --base a1b2c3d --head HEAD --requirements task.md --output ../review
+  safe-repo-export audit --base a1b2c3d --head b2c3d4e --output ../review""",
+    )
+    parser.add_argument("--repo", default=".", help="Discover Git root here (default: current directory)")
+    parser.add_argument("--base", required=True, help="Commit or branch before the change")
+    parser.add_argument("--head", required=True, help="Commit or branch after the change")
+    parser.add_argument("--output", required=True, help="Review package directory outside the source repository")
+    parser.add_argument("--requirements", help="Optional UTF-8 Markdown requirements")
+    parser.add_argument("--salt-file", help="Private shared salt (default: OUTPUT.pseudonym-salt)")
+    parser.add_argument("--replace", action="store_true", help="Replace existing output with rollback on failure")
+    parser.add_argument("--require-gitleaks", action="store_true", help="Require installation, keep findings advisory")
+    parser.add_argument("--gitleaks-strict", action="store_true", help="Require Gitleaks and block on findings/errors")
     return parser
 
 
@@ -95,6 +128,18 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if argv[0] in {"init", "init-policies"}:
             return init_policies(argv[1:], prog=f"safe-repo-export {argv[0]}")
+        if argv[0] == "audit":
+            from .audit import audit
+            if any(option.split("=", 1)[0] == "--archive" for option in argv[1:]):
+                raise ExportError("audit does not support --archive; the package must retain Git history")
+            try:
+                args, unknown = build_audit_parser().parse_known_args(argv[1:])
+            except argparse.ArgumentError as exc:
+                raise ExportError(f"Invalid audit argument for {exc.argument_name}") from None
+            if unknown:
+                raise ExportError("Unsupported audit argument; see safe-repo-export audit --help")
+            audit(args)
+            return 0
         if argv and argv[0] in {"sanitize", "generate-salt", "summarize-gitleaks", "finalize"}:
             args = engine.build_parser().parse_args(argv)
             return int(args.func(args))

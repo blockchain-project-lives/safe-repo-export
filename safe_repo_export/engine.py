@@ -852,12 +852,12 @@ def harmless_java_pem_headers(text: str) -> set[int]:
     }
 
 
-def scan_residuals(root: Path, skip_patterns: Iterable[str] = ()) -> list[dict[str, Any]]:
+def scan_residuals(root: Path, skip_patterns: Iterable[str] = (), *, strict_io: bool = False) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     for path in sorted(root.rglob("*")):
-        if not path.is_file() or path.is_symlink() or ".git" in path.parts:
+        if not path.is_file() or path.is_symlink() or ".git" in path.relative_to(root).parts:
             continue
-        if not is_text_file(path):
+        if not strict_io and not is_text_file(path):
             continue
         relative = path.relative_to(root).as_posix()
         if matches_any(relative, skip_patterns):
@@ -865,6 +865,8 @@ def scan_residuals(root: Path, skip_patterns: Iterable[str] = ()) -> list[dict[s
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
+            if strict_io:
+                raise
             continue
         harmless_headers = harmless_java_pem_headers(text) if path.suffix.lower() == ".java" else set()
         offset = 0
@@ -902,7 +904,8 @@ def command_generate_salt(args: argparse.Namespace) -> int:
             fail("salt must be a regular file")
         mode = stat.S_IMODE(path.stat().st_mode)
         if os.name != "nt" and mode & 0o077:
-            fail(f"existing salt file permissions are too broad: {path} (expected 0600)")
+            location = "" if getattr(args, "quiet", False) else f": {path}"
+            fail(f"existing salt file permissions are too broad{location} (expected 0600)")
         return 0
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -924,7 +927,9 @@ def command_sanitize(args: argparse.Namespace) -> int:
     excludes = read_list(Path(args.exclude))
     key_patterns = [re.compile(item, re.I) for item in read_list(Path(args.redact_keys))]
     public_hosts = set(read_list(Path(args.public_hosts)))
-    salt = bytes.fromhex(Path(args.salt_file).read_text(encoding="ascii").strip())
+    salt = getattr(args, "salt_bytes", None)
+    if salt is None:
+        salt = bytes.fromhex(Path(args.salt_file).read_text(encoding="ascii").strip())
     if len(salt) < 32:
         fail("pseudonymization salt must contain at least 32 bytes")
 
@@ -934,12 +939,16 @@ def command_sanitize(args: argparse.Namespace) -> int:
     if before_redaction is not None:
         counts["java_method_bodies_replaced"] = before_redaction(root)
     pseudonymizer = Pseudonymizer(salt, public_hosts)
+    redacted_paths = getattr(args, "redacted_paths", None)
     for path in sorted(root.rglob("*")):
         if path.is_file() and not path.is_symlink():
             if matches_any(path.relative_to(root).as_posix(), skip_patterns):
                 counts["files_exempt_from_sanitization_and_scan"] += 1
                 continue
+            before = counts["files_redacted"]
             redact_file(path, key_patterns, pseudonymizer, counts, skip_lines=skip_lines, skip_regexes=skip_regexes)
+            if redacted_paths is not None and counts["files_redacted"] != before:
+                redacted_paths.add(path.relative_to(root).as_posix())
 
     # Match original ignore lines against their sanitized form, never export raw lines.
     if getattr(args, "ignore_state", None):
@@ -973,11 +982,12 @@ def command_sanitize(args: argparse.Namespace) -> int:
                 signatures.add(hashlib.sha256(value.strip().encode()).hexdigest())
         Path(args.ignore_state).write_text(json.dumps({"line_hashes": sorted(signatures), "regexes": regexes, "paths": paths}), encoding="utf-8")
 
-    findings = scan_residuals(root, skip_patterns)
+    findings = scan_residuals(root, skip_patterns, strict_io=getattr(args, "strict_io", False))
     write_state(Path(args.state), counts, pseudonymizer.counts, findings)
     if findings:
-        for finding in findings:
-            print(f"residual finding: {finding['rule']} at {finding['file']}:{finding['line']}", file=sys.stderr)
+        if not getattr(args, "quiet", False):
+            for finding in findings:
+                print(f"residual finding: {finding['rule']} at {finding['file']}:{finding['line']}", file=sys.stderr)
         return 4
     return 0
 
@@ -1026,7 +1036,8 @@ def command_summarize_gitleaks(args: argparse.Namespace) -> int:
                 continue
         rule = str(item.get("RuleID") or "gitleaks-finding")
         remaining.append({"rule": rule, "file": relative or "UNKNOWN", "start_line": start, "end_line": end})
-        print(f"gitleaks finding: {rule} at {relative or 'UNKNOWN'}:{start}", file=sys.stderr)
+        if not getattr(args, "quiet", False):
+            print(f"gitleaks finding: {rule} at {relative or 'UNKNOWN'}:{start}", file=sys.stderr)
     summary = {"total": len(payload), "ignored": ignored, "remaining": len(remaining), "findings": remaining}
     if getattr(args, "summary", None):
         Path(args.summary).write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

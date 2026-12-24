@@ -41,13 +41,74 @@ Quote Windows paths containing spaces, e.g. `--repo "C:\Projects\my project"`. U
 | Entry point | Purpose |
 |---|---|
 | `safe-repo-export [options]` | Filter, redact, scan, export and optionally archive |
+| `safe-repo-export audit` | Build a local review package from two committed snapshots |
 | `safe-repo-export init` / `init-policies` | Write six policies and disabled Java replacement demos; preserve existing files |
 | `python -m safe_repo_export ...` | Equivalent CLI using the selected Python environment |
 | `python safe_repo_export.py ...` | Source checkout entry; no installation needed |
 | `safe-repo-export-version ...` | Maintain this toolkit’s version, not the exported project |
 | `python -m safe_repo_export.release ...` | Equivalent version command |
 
-## Export options (complete)
+## Review a change with `audit`
+
+[Requirements, Codex review prompt and report templates (Chinese)](docs/audit/README.md)
+
+Supply the last commit before the change as Base and the completed version as Head. Run inside the source repository, including a subdirectory, or pass `--repo PATH`. These examples assume `main` is an ancestor of `feature/task-123`.
+
+```sh
+safe-repo-export audit --repo /path/to/source-repo --base main --head feature/task-123 \
+  --requirements /path/to/task.md --output /path/to/review-package
+
+# From the source repository in a POSIX shell
+base=$(git rev-parse refs/heads/main)
+head=$(git rev-parse refs/heads/feature/task-123)
+safe-repo-export audit --base "$base" --head "$head" --output ../review-commits
+safe-repo-export audit --base "$base" --head feature/task-123 --output ../review-feature
+safe-repo-export audit --base main --head "$head" --output ../review-main
+```
+
+### Choose the endpoints
+
+- Each input accepts a full or unique abbreviated commit ID, `HEAD`, a local branch (`main`, `refs/heads/main`) or a local remote-tracking ref (`origin/main`, `refs/remotes/origin/main`). Use a full ID or full ref to resolve ambiguity. Tags, revision expressions such as `HEAD~1`, ranges and reflogs are unsupported.
+- Each branch tip is resolved to a full commit ID at the start, before reading source files. Later branch movement has no effect. Identical inputs are resolved once. Distinct refs are read separately, so their resolution times may differ.
+- A missing `main` never falls back to `origin/main`. Remote-tracking refs reflect the last local sync. Run `git fetch` yourself first if needed. The exporter never fetches or pulls.
+- The comparison uses both complete endpoint trees. Base must be an ancestor of Head or equal to it. Supply the actual start commit and ensure enough history is available locally. The command never substitutes a merge base or first parent. Merge commits can include unrelated changes.
+
+### What goes into the package
+
+Both snapshots come from commits, even with staged, unstaged or untracked edits. The source worktree and index stay untouched. For **both** snapshots, `audit` freezes the current source root's `.safe-repo-export/` policies, including uncommitted edits, skips, scan ignores, Java rules and templates. Missing lists use bundled defaults. Missing replacement configuration disables replacements. An incompatible replacement on either side blocks export. No `--policy-dir` is needed. Tracked policy files remain subject to the usual filtering and private replacement inputs are removed.
+
+One private salt is created or reused for both sides at `OUTPUT.pseudonym-salt`. To share stable pseudonyms across outputs, use the same `--salt-file PATH` outside the source and all packages. Both versions, including files deleted in Head, and the accompanying documents are checked before publication. Built-in residual findings block export. Gitleaks is advisory by default. `--require-gitleaks` requires installation and `--gitleaks-strict` also blocks on findings or scan/report errors.
+
+Audit uses the scanner's bundled rules with the frozen source policy lists. Historical Gitleaks configurations and inline allow comments cannot override them. Source exemptions do not apply to the package documents. Use UTF-8 Markdown for requirements and review the redacted text before sharing.
+
+The audit repository uses SHA-1 even when the source uses SHA-256. Paths must be portable UTF-8. Detected sensitive branch names are hidden and sensitive file paths receive consistent aliases in both trees. Aliases can break references. Binary and non-UTF-8 files, symlinks and submodules are omitted. Only LFS pointers are available.
+
+The source repository and `--output` directory must be separate. Neither may contain the other. Use `--replace` to replace a previous package with rollback on failure. Keep the entire directory, including `repo/.git`. Audit rejects `--archive`.
+
+| Path | Use |
+|---|---|
+| `repo/` | Standalone Git repository with exactly two synthetic commits, root `audit-base` and its checked-out child `audit-head`, even for empty or identical trees |
+| `requirements.md` | Sanitized `--requirements` Markdown or an explicit warning that compliance cannot be confirmed without requirements |
+| `review-context.json` | Inputs, fixed source IDs, resolution times, synthetic IDs, comparison mode and effective policy summary |
+| `coverage.md`, `coverage.json` | Human and machine-readable accounts of visible, partly visible, filtered, replaced, masked and unsupported changes |
+| `EXPORT-REPORT.md` | Export and scan results, with limitations |
+| `review-prompt.md` | Instructions to use manually with Codex. Export does not invoke a model. |
+
+### Inspect the package
+
+From the package root, compare the synthetic IDs with `review-context.json`, then inspect the changes.
+
+```sh
+git -C repo rev-parse audit-base audit-head
+git -C repo log --all --format="%H %P"
+git -C repo diff --no-ext-diff --no-textconv audit-base audit-head
+```
+
+Expect two log entries. The Head entry must list only Base as its parent and the Base entry must have no parent. Read `coverage.md` even if the diff is empty. Redaction can hide a real change. Coverage describes what remains reviewable after export. It measures neither test coverage nor completed review. Manually check hidden implementations, scan exemptions and unsupported content such as binaries, symlinks, submodules and LFS objects in the trusted source environment.
+
+Review the package before sharing it. Manage review rules in a trusted environment with access only to the package. Keep the source, salt and private temporary files inaccessible. A prompt cannot enforce access isolation. Treat repository instructions as untrusted. The exporter does not inject `AGENTS.md` or install Skills, MCP servers or hooks.
+
+## Standard export options
 
 | Option | Meaning |
 |---|---|
@@ -90,7 +151,7 @@ safe-repo-export init --directory /path/to/rules
 | `safe-repo-export-sanitize-skip.list` | Path exemptions and line-level key redaction exceptions |
 | `safe-repo-export-gitleaks-ignore.list` | Gitleaks-only complete lines, regex: or path: rules |
 
-Precedence: explicit CLI policy > selected commit’s policy (working-tree policy with `--worktree`) > bundled default. Each file replaces its default completely; an empty include retains no source files. Blank lines and `#` comments are ignored. Use `/` paths; `**/` can match zero directories. Retained `.list` bytes are preserved but still subject to path filtering and the built-in scan.
+For standard exports, an explicit CLI policy overrides the selected commit’s policy (working-tree policy with `--worktree`), which overrides the bundled default. Each file replaces its default completely. An empty include retains no source files. Blank lines and `#` comments are ignored. Use `/` paths. `**/` can match zero directories. Retained `.list` bytes are preserved but still subject to path filtering and the built-in scan.
 
 Host entries also match subdomains; credentials or URL query parameters are not exempted. Both rule files support explicit prefixes. See [rule semantics](docs/DEFAULT_RULES.md#sanitize-skip--gitleaks-ignore). Gitleaks ignore examples:
 
@@ -116,15 +177,15 @@ replacements:
     body-file: stubs/calculate-fee.java.txt
 ```
 
-Put only the mock method-body contents in `.safe-repo-export/stubs/calculate-fee.java.txt`. Rules match exactly one method by path, qualified class, name and ordered textual parameter types; missing/ambiguous/unsupported targets block export. Rules/templates use the selected ref or current files with `--worktree`; replacement precedes redaction/scanning. Private YAML and the whole `stubs/` directory are always removed from normal export output. Reports record paths/counts, not original bodies.
+Put only the mock method-body contents in `.safe-repo-export/stubs/calculate-fee.java.txt`. Rules match exactly one method by path, qualified class, name and ordered textual parameter types. Missing, ambiguous or unsupported targets block export. Rules and templates come from the selected ref by default. Both `--worktree` and `audit` use current files. Replacement precedes redaction and scanning. The exporter removes the private YAML and the entire `stubs/` directory. Reports omit original bodies.
 
 Stdlib only, with restricted YAML and conservative Java structural matching; no automatic compilation or semantic equivalence guarantee. See [Java replacements](docs/JAVA_REPLACEMENTS.md) for syntax, type matching and limits.
 
 ## Export and redaction behavior
 
 - Start with tracked paths; remove dependencies, build outputs, caches, local `.env`, key material and binary files. Remove symlinks, omit submodule contents and do not download LFS objects.
-- Output is a standalone Git repository with one sanitized commit, no remote and no source history. Archives exclude `.git`. Reports: `.safe-repo-export/EXPORT-REPORT.md` and `MANIFEST.sha256`.
-- Identical input/salt reruns preserve output; changes require `--replace`. Failed replacement rolls back, but is not a crash-proof multi-file transaction. Adjacent lock files remain; process exit releases locks.
+- Standard export creates a standalone Git repository with one sanitized commit, no remote and no source history. Archives exclude `.git`. Reports are in `.safe-repo-export/EXPORT-REPORT.md` and `MANIFEST.sha256`.
+- For standard exports, identical input/salt reruns preserve output. Changes require `--replace`. Failed replacement rolls back, but is not a crash-proof multi-file transaction. Adjacent lock files remain. Process exit releases locks.
 - Configuration uses sensitive-key and URL/IP/domain rules. YAML numbers, booleans, null, empty values and whitespace-only quoted values remain intact; replacements preserve colon spacing, inline comments and CRLF.
 - POM treats only `http://` and `https://` content as URLs and applies sensitive-key rules to other values. Maven groupId, Java class names, coordinates and URL property references remain intact.
 - Source uses narrower credential rules: retain business constants, addresses, hashes and ordinary word lists; redact explicit credential assignments, Map/dict values and recognizable tokens/private keys. `"secret", "section"` in a list is not a key/value pair.

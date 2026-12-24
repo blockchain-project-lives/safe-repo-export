@@ -17,6 +17,7 @@ import subprocess
 import tarfile
 import tempfile
 import zipfile
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 from . import engine, replacements
@@ -37,12 +38,12 @@ class ExportError(RuntimeError):
     """A safe, user-facing export failure."""
 
 
-def git(repo: Path, *args: str, env: dict[str, str] | None = None) -> bytes:
+def git(repo: Path, *args: str, env: dict[str, str] | None = None, input: bytes | None = None) -> bytes:
     environment = dict(os.environ if env is None else env)
     environment.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_ATTR_NOSYSTEM="1")
     process = subprocess.run(
         ["git", "-C", str(repo), *args], stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE, env=environment, check=False,
+        stderr=subprocess.PIPE, env=environment, input=input, check=False,
     )
     if process.returncode:
         # Do not echo Git output: source paths or hooks may contain secrets.
@@ -197,17 +198,33 @@ def extract_snapshot(archive: Path, root: Path, executables: set[str] | None = N
     return skipped_links
 
 
-def run_gitleaks(args, root: Path, transaction: Path, policies: dict[str, Path]) -> str:
+def run_gitleaks(args, root: Path, transaction: Path, policies: dict[str, Path], *, audit: bool = False) -> str:
     executable = shutil.which("gitleaks")
     if not executable:
         if args.require_gitleaks or args.gitleaks_strict:
             raise ExportError("Gitleaks is required but not installed")
         return "not installed (built-in scan passed)"
     report = transaction / "gitleaks.json"
-    process = subprocess.run([
+    command = [
         executable, "dir", str(root), "--redact=100", "--report-format", "json",
         "--report-path", str(report), "--exit-code", "7",
-    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    ]
+    if audit:
+        # Historical .gitleaks.toml, .gitleaksignore and source comments must
+        # not silently change the scan between endpoints.
+        config = transaction / "gitleaks.toml"
+        config.write_bytes(b"[extend]\nuseDefault = true\n")
+        command.extend(["--config", str(config), "--gitleaks-ignore-path", str(transaction),
+                        "--ignore-gitleaks-allow"])
+    try:
+        process = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    except OSError:
+        if not audit:
+            raise
+        if args.gitleaks_strict:
+            raise ExportError("Gitleaks could not be executed") from None
+        LOG.warning("Gitleaks could not be executed")
+        return "scan error (non-blocking)"
     if process.returncode not in {0, 7}:
         if args.gitleaks_strict:
             raise ExportError(f"Gitleaks scan failed (exit {process.returncode})")
@@ -219,8 +236,11 @@ def run_gitleaks(args, root: Path, transaction: Path, policies: dict[str, Path])
         result = engine.command_summarize_gitleaks(argparse.Namespace(
             input=str(report), root=str(root), skip_list=str(policies["skip_list"]),
             ignore_state=str(transaction / "gitleaks-ignore-state.json"),
-            summary=str(transaction / "gitleaks-summary.json"),
+            summary=str(transaction / "gitleaks-summary.json"), quiet=audit,
         ))
+        if audit and process.returncode == 7 and not result:
+            if not json.loads(report.read_bytes()):
+                raise ValueError("No findings in report")
     except (SystemExit, ValueError, OSError, TypeError, KeyError):
         if args.gitleaks_strict:
             raise ExportError("Gitleaks report is invalid") from None
@@ -229,6 +249,9 @@ def run_gitleaks(args, root: Path, transaction: Path, policies: dict[str, Path])
     if result:
         if args.gitleaks_strict:
             raise ExportError("Gitleaks findings blocked export in strict mode")
+        if audit:
+            LOG.warning("Gitleaks findings remain in audit output")
+            return "warnings (non-blocking)"
         LOG.warning("Gitleaks findings remain; see GITLEAKS-REPORT.json")
         return "warnings (non-blocking; see GITLEAKS-REPORT.json)"
     return "passed (configured ignores applied)"
@@ -278,10 +301,10 @@ def initialize_snapshot(root: Path, epoch: int, executables: set[str]) -> None:
     validate_snapshot(root)
 
 
-def tree_fingerprint(root: Path) -> dict[str, tuple[str, int]]:
+def tree_fingerprint(root: Path, *, include_git: bool = False) -> dict[str, tuple[str, int]]:
     result = {}
     for path in sorted(root.rglob("*")):
-        if ".git" in path.relative_to(root).parts:
+        if not include_git and ".git" in path.relative_to(root).parts:
             continue
         if path.is_symlink():
             raise ExportError(f"Existing output contains a symlink: {path}")
@@ -324,7 +347,8 @@ def create_archive(root: Path, destination: Path, name: str, kind: str, epoch: i
                         archive.addfile(info)
 
 
-def publish_candidates(pairs: list[tuple[Path, Path]], transaction: Path, replace: bool) -> bool:
+def publish_candidates(pairs: list[tuple[Path, Path]], transaction: Path, replace: bool, *,
+                       same_directory: Callable[[Path, Path], bool] | None = None) -> bool:
     """Validate every destination before writing; restore all backups on failure."""
     pending = []
     for candidate, target in pairs:
@@ -333,13 +357,17 @@ def publish_candidates(pairs: list[tuple[Path, Path]], transaction: Path, replac
         if target.exists():
             if target.is_dir() != candidate.is_dir() or (not target.is_dir() and not target.is_file()):
                 raise ExportError(f"Destination has the wrong file type: {target}")
-            same = (tree_fingerprint(target) == tree_fingerprint(candidate) if candidate.is_dir()
-                    else target.read_bytes() == candidate.read_bytes())
-            if same and candidate.is_dir():
-                try:
-                    validate_snapshot(target)
-                except (ExportError, OSError):
-                    same = False
+            if not candidate.is_dir():
+                same = target.read_bytes() == candidate.read_bytes()
+            elif same_directory is not None:
+                same = same_directory(candidate, target)
+            else:
+                same = tree_fingerprint(target) == tree_fingerprint(candidate)
+                if same:
+                    try:
+                        validate_snapshot(target)
+                    except (ExportError, OSError):
+                        same = False
             if same:
                 continue
             if not replace:

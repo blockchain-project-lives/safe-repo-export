@@ -5,6 +5,11 @@
 Versions and dates follow repository tags and commits. A tag records source history, not confirmation of a successful PyPI upload.
 版本与日期以仓库 tag、提交为准；存在 tag 不代表 PyPI 上传已成功。后续每次发布前将未发布条目归入对应版本。
 
+## 0.2.0 — 2026-12-24
+
+- Add `safe-repo-export audit` to pin two commits or branches, sanitize both with the same worktree rules and private salt, and build an isolated two-commit repository with optional requirements, review context, coverage, scan results and a Codex review prompt.
+  新增 `safe-repo-export audit`，固定两个提交或分支，使用同一份工作区规则和私有盐脱敏，生成仅含两次合成提交的独立审计仓库，附可选需求、版本上下文、脱敏覆盖报告、扫描结果和 Codex 审计提示词。
+
 ## 0.1.8 — 2026-12-07
 
 - Recognize the exact RSA type-label rule in sanitize-skip during residual scans. / 避免内置扫描误报 sanitize-skip 中的 RSA 类型标签规则。
