@@ -5,6 +5,11 @@
 Versions and dates follow repository tags and commits. A tag records source history, not confirmation of a successful PyPI upload.
 版本与日期以仓库 tag、提交为准；存在 tag 不代表 PyPI 上传已成功。后续每次发布前将未发布条目归入对应版本。
 
+## 0.2.1 — 2026-12-25
+
+- Add a five-stage Mermaid diagram to the audit guide covering snapshot sanitization, package checks and isolated review.
+  在审计指南中新增五阶段 Mermaid 流程图，展示双版本脱敏、审计包核验和隔离审查流程。
+
 ## 0.2.0 — 2026-12-24
 
 - Add `safe-repo-export audit` to pin two commits or branches, sanitize both with the same worktree rules and private salt, and build an isolated two-commit repository with optional requirements, review context, coverage, scan results and a Codex review prompt.
